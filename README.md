@@ -1,7 +1,7 @@
-## Results Summary
+## Quantization Comparison Results
 
-| Model | Data | Init | W Bits | A Bits | Quant | Opt | Size (bits) | Acc (%) | Time (s) | HW |
-|-------|------|------|--------|--------|-------|-----|-------------|---------|----------|----|
+| Model | Data | Init | W (bits) | A (bits) | Quant | Opt | Size (bits) | Acc (%) | Time (s) | HW |
+|-------|------|------|----------|----------|--------|------|-------------|---------|----------|----|
 | MLP | MNIST | Scratch | 32 | 32 | FP | SGD | 3,440,640 | 98.63 | 32.53 | GPU |
 | MLP | MNIST | Scratch | 1 (Binary) | 32 | Binary | ADMM | 212,992 | 93.82 | 66.93 | GPU |
 | CNN | MNIST | Scratch | 32 | 32 | FP | SGD | 13,508,608 | 99.10 | 84.98 | GPU |
