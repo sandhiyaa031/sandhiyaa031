@@ -161,6 +161,9 @@ Forward Pass:        Backward Pass (STE trick):
   w_min to w_max              Gradient = 1 inside [w_min, w_max]
   staircase function          Gradient = 0 outside
 ```
+where
+w = 2.7
+w_hat = round(w)  # ŵ = 3
 
 **Key Insight:** STE uses the rounded value to **predict**, but the original smooth value to **learn**.
 
