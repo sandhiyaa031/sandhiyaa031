@@ -69,7 +69,7 @@ The problem is reformulated as:
 
 $$\min_W f(W) \quad \text{subject to: } W \in \{-1, 0, +1\}$$
 
-This is **NP-hard** if solved directly. We need smarter math — enter **ADMM**.
+This is **NP-hard** if solved directly.
 
 ---
 
