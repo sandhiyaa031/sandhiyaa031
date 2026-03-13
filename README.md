@@ -28,22 +28,20 @@
 
 1. [Introduction & Motivation](#1-introduction--motivation)
 2. [Problem Statement](#2-problem-statement)
-3. [Insights into Quantization (QAT vs PTQ)](#3-insights-into-quantization-qat-vs-ptq)
+3. [Insights into Quantization — QAT vs PTQ](#3-insights-into-quantization--qat-vs-ptq)
 4. [Straight-Through Estimator (STE)](#4-straight-through-estimator-ste)
 5. [Solving with ADMM](#5-solving-with-admm)
 6. [Optimization Problem Formulation](#6-optimization-problem-formulation)
 7. [Augmented Lagrangian](#7-augmented-lagrangian)
 8. [ADMM Update Equations](#8-admm-update-equations)
 9. [Dataset Description](#9-dataset-description)
-10. [Toy Example: ADMM Ternary Projection Step-by-Step](#10--toy-example-admm-ternary-projection-step-by-step)
-11. [Case Study: CNN Architecture on MNIST](#11-case-study-cnn-architecture-on-mnist)
-12. [Results](#12-results)
-13. [Final Summary & Comparison Tables](#13-final-summary--comparison-tables)
-14. [Raspberry Pi Deployment](#14-raspberry-pi-deployment)
-15. [Conclusion](#15-conclusion)
-16. [Execution Time & Platform Info](#16-execution-time--platform-info)
-17. [Repository Structure](#17-repository-structure)
-18. [References](#18-references)
+10. [Case Study: CNN Architecture on MNIST](#10-case-study-cnn-architecture-on-mnist)
+11. [Results & Final Summary](#11-results--final-summary)
+12. [Raspberry Pi Deployment](#12-raspberry-pi-deployment)
+13. [Conclusion](#13-conclusion)
+14. [Execution Time & Platform Info](#14-execution-time--platform-info)
+15. [Repository Structure](#15-repository-structure)
+16. [References](#16-references)
 
 ---
 
@@ -57,9 +55,9 @@ Modern deep neural networks are accurate but **extremely heavy** in memory and c
 
 If weights are only $\{-1, 0, +1\}$ or $\{-1, +1\}$, then:
 
-- ✅ Multiplications → replaced by **additions and bit operations**
-- ✅ Memory usage drops by **16× to 32×**
-- ✅ Inference becomes **much faster and energy-efficient**
+- Multiplications are replaced by **additions and bit operations**
+- Memory usage drops by **16x to 32x**
+- Inference becomes **much faster and energy-efficient**
 
 ### Why Not Just Round Weights?
 
@@ -69,7 +67,7 @@ The problem is reformulated as:
 
 $$\min_W f(W) \quad \text{subject to: } W \in \{-1, 0, +1\}$$
 
-This is **NP-hard** if solved directly.
+This is **NP-hard** if solved directly. We need smarter math — enter **ADMM**.
 
 ---
 
@@ -77,11 +75,11 @@ This is **NP-hard** if solved directly.
 
 ```
 32-bit Floating Point Weights
-         ↓
+         |
   High memory usage
   High bandwidth cost
   High energy consumption
-         ↓
+         |
   NOT suitable for edge devices
 ```
 
@@ -89,45 +87,24 @@ This is **NP-hard** if solved directly.
 
 - Edge devices, embedded systems, and specialized accelerators **cannot afford** 32-bit FP arithmetic.
 - Restricting weights to binary/ternary introduces **discrete constraints** into training.
-- Training with discrete-valued parameters makes the optimization **non-differentiable** (the `sign()` function has zero gradient almost everywhere).
+- Training with discrete-valued parameters makes the optimization **non-differentiable** — the `sign()` function has zero gradient almost everywhere.
 
 ---
 
-## 3. Insights into Quantization (QAT vs PTQ)
+## 3. Insights into Quantization — QAT vs PTQ
 
 There are two main approaches to quantizing a neural network:
 
-```
-                    ┌──────────────────┐
-                    │  Pre-trained Model│
-                    └────────┬─────────┘
-                   ┌─────────┴──────────┐
-                   ↓                    ↓
-              QAT Path              PTQ Path
-          ┌──────────┐           ┌──────────┐
-          │ Quantize │           │Calibration│
-          │  Model   │           │   Data   │
-          └────┬─────┘           └────┬─────┘
-               ↓                      ↓
-          ┌──────────────┐     ┌──────────────┐
-          │ Retrain with │     │  Calibrate   │
-          │ fake rounding│     │  (minutes)   │
-          └──────┬───────┘     └──────┬───────┘
-                 ↓                    ↓
-          ┌──────────────┐     ┌──────────────┐
-          │  QAT Model   │     │  PTQ Model   │
-          │ (high acc)   │     │(slight drop) │
-          └──────────────┘     └──────────────┘
-```
+![QAT vs PTQ Diagram](assets/qat_ptq_diagram.png)
 
 ### QAT vs PTQ Comparison
 
 | Feature | QAT (Quantization Aware Training) | PTQ (Post Training Quantization) |
 |---------|----------------------------------|----------------------------------|
-| **How it works** | Introduces "fake rounding" during training/fine-tuning. Model sees errors and adjusts weights to compensate. | Takes a fully trained model and forcefully rounds weights to 8-bit. Tiny calibration batch used. |
-| **Pros** | Excellent accuracy — the final quantized model performs almost identically to the full-precision one. | Takes **minutes**, requires almost no compute or data. |
-| **Cons** | Takes hours/days — requires a full training loop over the entire dataset. | Model cannot adjust to sudden rounding errors → often **loses accuracy**. |
-| **When to use** | When maximum accuracy is needed and time/data is available. | When rapid deployment is needed and a slight accuracy drop is acceptable. |
+| **How it works** | Introduces "fake rounding" during training. The model sees the low-precision errors and updates its weights to compensate. | Takes a fully trained model and forcefully rounds weights to 8-bit. A tiny calibration batch is passed through to fix the rounding math. |
+| **Pros** | Excellent accuracy — the final quantized model performs almost identically to the full-precision one. | Takes **minutes** and requires almost no compute or data. |
+| **Cons** | Takes hours/days — requires a full training loop over the entire dataset. | The model cannot adjust to sudden rounding errors, so it often loses accuracy. |
+| **When to use** | When maximum accuracy is needed and training time/data is available. | When rapid deployment is needed and a slight accuracy drop is acceptable. |
 
 > **Note:** *Calibration* is the process of determining the optimal clipping range (min/max values) for converting activations from floating-point to lower-precision integers.
 
@@ -137,83 +114,53 @@ There are two main approaches to quantizing a neural network:
 
 ### The Zero Gradient Problem
 
-When you quantize a network, you use a `round()` function to turn decimals into whole numbers (e.g., 3.14 → 3). The derivative of a stair-step rounding function is **exactly zero** almost everywhere.
+When you quantize a network, you use a `round()` function to turn decimals into whole numbers (e.g., 3.14 → 3). The mathematical derivative of a staircase rounding function is **exactly zero** almost everywhere — so backpropagation stops dead and the network learns nothing.
 
-```
-Forward Pass:        Backward Pass (STE trick):
-                     
-  w=2.7              Gradient of loss
-    ↓                   ↓
- round()            "Pretend no rounding happened"
-    ↓                   ↓
-  ŵ=3               Pass gradient straight through
-    ↓                   ↓
-[prediction]        Update original w=2.7, not ŵ=3
+### How STE Solves It
+
+![STE Forward and Backward Pass](assets/ste_diagram.png)
+
+- **(a) Forward Pass:** The model applies the hard rounding function to squish weights into low-bit integers — $w = 2.7$ becomes $\hat{w} = 3$.
+- **(b) Backward Pass:** STE completely ignores the rounding step and passes the gradient **straight through** as if it were a normal continuous line.
+
+```python
+w     = 2.7        # original continuous weight
+w_hat = round(w)   # ŵ = 3  (used for prediction in forward pass)
+# During backprop: gradient flows as if w_hat = w  (STE trick, rounding is ignored)
 ```
 
-### STE Diagram
-
-```
-(a) Forward Pass              (b) Backward Pass
-                              
-  w →[staircase]→ ŵ          ∂L/∂ŵ →[identity]→ ∂L/∂w
-                              
-  w_min to w_max              Gradient = 1 inside [w_min, w_max]
-  staircase function          Gradient = 0 outside
-```
-where
-w = 2.7
-w_hat = round(w)  # ŵ = 3
-
-**Key Insight:** STE uses the rounded value to **predict**, but the original smooth value to **learn**.
+**Key Insight:** STE uses the rounded value $\hat{w}$ to **predict**, but the original smooth value $w$ to **learn**.
 
 ---
 
 ## 5. Solving with ADMM
 
-ADMM (Alternating Direction Method of Multipliers) converts one impossible problem into **three easy subproblems**:
+ADMM (Alternating Direction Method of Multipliers) converts one impossible problem into **three manageable subproblems**:
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                        ADMM Loop                               │
-│                                                                 │
-│  ┌──────────────┐    ┌──────────────┐    ┌──────────────────┐  │
-│  │   W-step     │    │   G-step     │    │   λ-step         │  │
-│  │              │    │              │    │                  │  │
-│  │ Train normal │ →  │ Quantize W   │ →  │ Penalize diff    │  │
-│  │ FP weights   │    │ to ternary   │    │ between W and G  │  │
-│  │ (gradient)   │    │ (projection) │    │ (dual update)    │  │
-│  └──────────────┘    └──────────────┘    └──────────────────┘  │
-│         ↑                                        │              │
-│         └────────────────────────────────────────┘              │
-│                   Repeat until W ≈ G                           │
-└─────────────────────────────────────────────────────────────────┘
++-----------------------------------------------------------+
+|                       ADMM Loop                           |
+|                                                           |
+|  +------------+    +------------+    +----------------+  |
+|  |  W-step    |    |  G-step    |    |   lambda-step  |  |
+|  |            |    |            |    |                |  |
+|  | Train FP   | -> | Project W  | -> | Penalize diff  |  |
+|  | weights    |    | to ternary |    | between W & G  |  |
+|  | (gradient) |    | (discrete) |    | (dual update)  |  |
+|  +------------+    +------------+    +----------------+  |
+|        ^                                      |           |
+|        +--------------------------------------+           |
+|                  Repeat until W = G                       |
++-----------------------------------------------------------+
 ```
 
-### Ternary Approximation
+### Why a Scaling Factor?
 
-The projection (quantization) step uses a **mathematically optimal ternary approximation**:
+The projection step uses $W \approx \alpha \cdot Q$ where $Q \in \{-1, 0, +1\}$ and $\alpha$ is a **learned scaling factor**.
 
-$$W \approx \alpha \cdot Q, \quad \text{where } Q \in \{-1, 0, +1\}$$
+![Scaling Factor Visualization](assets/scaling_factor.png)
 
-You don't just round randomly — you optimize the **scale factor** $\alpha$.
-
-### Scaling Factor Visualization
-
-```
-(a) Discrete points only          (b) With scaling factor α
-                                  
-   •    •                              /  |  \
- •   •    •                          /   |   \
-     0                              /    |    \
- •   •    •                        /     |     \
-   •    •                        -1      0      +1
-                                  
-   {-1, 0, +1} only              Lines through origin
-                                  (expanded search space)
-```
-
-> The scaling factor expands the constrained space from (a) fixed discrete points to (b) rays in the space, giving ADMM much more flexibility during optimization.
+Without the scaling factor (a), the constrained space is just a few fixed discrete points. With the scaling factor (b), it expands to **rays through the origin** — giving ADMM far more flexibility during optimization without losing the discrete structure.
 
 ---
 
@@ -230,27 +177,28 @@ $$\mathcal{C} = \{-2^N, \cdots, -2^1, -2^0, 0, +2^0, +2^1, \cdots, +2^N\}$$
 where:
 - $W$ = network weights
 - $f(W)$ = training loss (cross-entropy)
-- The constraint makes the problem **discrete and non-differentiable** → **NP-hard**
+- The constraint makes the problem **discrete and non-differentiable** — NP-hard
 
 ### Reformulation via Auxiliary Variable
 
-Introduce $G$ (auxiliary variable = quantized ternary weights):
+Introduce $G$ — an auxiliary variable representing the quantized ternary weights:
 
 $$\min_{W,G} \quad f(W) + I_{\mathcal{C}}(G) \quad \text{s.t.} \quad W = G$$
 
 where $I_{\mathcal{C}}(G) = 0$ if $G \in \mathcal{C}$, else $+\infty$.
 
+This splits the problem cleanly: $W$ handles the continuous loss minimization, $G$ handles the discrete constraint — and they are gradually forced to agree.
+
 ---
 
 ## 7. Augmented Lagrangian
 
-The Augmented Lagrangian is formed as:
+The Augmented Lagrangian ties the two subproblems together with a penalty:
 
 $$\boxed{L_\rho(W, G, \lambda) = f(W) + I_{\mathcal{C}}(G) + \frac{\rho}{2}\|W - G + \lambda\|^2 - \frac{\rho}{2}\|\lambda\|^2}$$
 
-**Variables:**
-- $\lambda$ = dual variable (enforces the constraint $W = G$)
-- $\rho$ = penalty parameter (controls strictness of enforcement)
+- $\lambda$ = dual variable — accumulates the error between $W$ and $G$, enforcing the constraint
+- $\rho$ = penalty parameter — controls how strictly $W = G$ is enforced
 
 ---
 
@@ -264,7 +212,7 @@ The gradient of the Lagrangian w.r.t. $W$:
 
 $$\partial_W L = \partial_W f + \rho(W - G^k + \lambda^k)$$
 
-Solved via gradient descent / backpropagation:
+This is a standard gradient descent step with an extra quadratic penalty term pulling $W$ toward $G$:
 
 $$W^{k+1} = \arg\min_W \left[ f(W) + \frac{\rho}{2}\|W - G^k + \lambda^k\|^2 \right]$$
 
@@ -274,32 +222,104 @@ $$W^{k+1} = \arg\min_W \left[ f(W) + \frac{\rho}{2}\|W - G^k + \lambda^k\|^2 \ri
 
 $$G^{k+1} := \arg\min_G \; L_\rho(W^{k+1}, G, \lambda^k)$$
 
-Substitute $G = \alpha Q$ where:
-- $Q \in \{0, \pm1, \ldots\}$ → sign & sparsity
-- $\alpha$ → scaling factor (initially set as average magnitude of weights)
-
-Let $V = W + \Lambda$, solve:
+Let $V = W + \lambda$. Substitute $G = \alpha Q$ where $Q \in \{0, \pm1\}$. We solve:
 
 $$\min_{\alpha, Q} \|V - \alpha Q\|^2$$
 
-**Optimal scaling factor derivation:**
+**Deriving the optimal $\alpha$:**
 
-$$\frac{d}{d\alpha}\|V - \alpha Q\|^2 = 0 \implies \boxed{\alpha_i = \frac{V_i^T Q_i}{Q_i^T Q_i}}$$
+$$\frac{d}{d\alpha}\|V - \alpha Q\|^2 = -2V^TQ + 2\alpha Q^TQ = 0$$
 
-With $\alpha$ fixed, update $Q$:
+$$\boxed{\alpha_i = \frac{V_i^T Q_i}{Q_i^T Q_i}}$$
 
-$$Q_i = \Pi_{\{0, \pm1, \pm2, \ldots, \pm2^N\}}\left(\frac{V_i}{\alpha_i}\right)$$
+With $\alpha$ fixed, update $Q$ by rounding each element to the nearest value in $\{-1, 0, +1\}$:
+
+$$Q_i = \Pi_{\{0, \pm1\}}\left(\frac{V_i}{\alpha_i}\right)$$
 
 ---
 
-### λ-Update (Dual Variable)
+### Numerical Walkthrough: G-Step Projection
+
+Suppose the pre-projected tensor (after $V = W + \lambda$) is:
+
+$$V = \begin{bmatrix} 1.1 \\ -2.3 \\ 0.8 \\ 6.1 \end{bmatrix}$$
+
+**Step 1 — Initialize $Q$ using the sign of $V$:**
+
+$$Q = \text{sign}(V) = \begin{bmatrix} +1 \\ -1 \\ +1 \\ +1 \end{bmatrix}$$
+
+**Step 2 — Compute the optimal scaling factor $\alpha$:**
+
+$$V^T Q = (1.1)(1) + (-2.3)(-1) + (0.8)(1) + (6.1)(1) = 10.3$$
+
+$$Q^T Q = 1 + 1 + 1 + 1 = 4 \quad \Rightarrow \quad \alpha = \frac{10.3}{4} = 2.575$$
+
+**Step 3 — Re-project $V/\alpha$ to nearest ternary value (threshold at $\pm 0.5$):**
+
+$$\frac{V}{\alpha} = \begin{bmatrix} 0.43 \\ -0.89 \\ 0.31 \\ 2.37 \end{bmatrix}$$
+
+| $V_i / \alpha$ | Rule | $Q_i$ |
+|:-:|:-:|:-:|
+| $0.43$ | between $-0.5$ and $+0.5$ | $0$ |
+| $-0.89$ | $< -0.5$ | $-1$ |
+| $0.31$ | between $-0.5$ and $+0.5$ | $0$ |
+| $2.37$ | $> +0.5$ (clipped to max) | $+1$ |
+
+$$Q^{\text{new}} = \begin{bmatrix} 0 \\ -1 \\ 0 \\ +1 \end{bmatrix}$$
+
+**Step 4 — Recompute $\alpha$ with the updated $Q$:**
+
+$$V^T Q^{\text{new}} = (1.1)(0)+(-2.3)(-1)+(0.8)(0)+(6.1)(1) = 8.4, \quad Q^TQ = 2$$
+
+$$\alpha^{\text{new}} = \frac{8.4}{2} = 4.2$$
+
+**Final Result:**
+
+$$G = 4.2 \times \begin{bmatrix} 0 \\ -1 \\ 0 \\ +1 \end{bmatrix} = \begin{bmatrix} 0 \\ -4.2 \\ 0 \\ +4.2 \end{bmatrix}$$
+
+The original continuous weights $[1.1,\ -2.3,\ 0.8,\ 6.1]$ are now stored as just **one scalar** $\alpha = 4.2$ and **four integers** $\{0, -1, 0, +1\}$.
+
+---
+
+### Code: Ternary Projection in PyTorch
+
+```python
+def project_ternary(V, iters=5, eps=1e-8):
+    """
+    ADMM G-step: projects continuous tensor V onto ternary set {-alpha, 0, +alpha}
+
+    Args:
+        V    : continuous tensor  (W + Lambda)
+        iters: alternating optimization iterations
+        eps  : numerical stability constant
+
+    Returns:
+        G = alpha * Q   (quantized tensor)
+        alpha           (learned scale factor)
+    """
+    alpha = V.abs().mean() + eps    # initialize alpha as mean absolute value
+    Q = torch.zeros_like(V)
+
+    for _ in range(iters):
+        Q.zero_()
+        Q[V / alpha >  0.5] =  1.0  # above threshold  -> +1
+        Q[V / alpha < -0.5] = -1.0  # below threshold  -> -1
+        #  between -0.5 and +0.5   -> 0  (stays zero)
+
+        alpha = (V * Q).sum() / (Q.pow(2).sum() + eps)  # closed-form optimal alpha
+
+    return alpha * Q, alpha
+```
+
+---
+
+### lambda-Update (Dual Variable)
 
 $$\lambda^{k+1} := \lambda^k + W^{k+1} - G^{k+1}$$
 
-**Intuition:**
-- If $W^{k+1}$ and $G^{k+1}$ are **close** → small $\lambda$ update
-- If they are **far apart** → $\lambda$ increases
-- Larger $\lambda$ forces **stronger penalty** in the next W-update
+- If $W^{k+1}$ and $G^{k+1}$ are **close** — small update, constraint nearly satisfied
+- If they are **far apart** — $\lambda$ increases, applying **stronger penalty** in the next W-update
+- This self-correcting mechanism gradually drives $W$ into the discrete set
 
 ---
 
@@ -316,7 +336,6 @@ $$\lambda^{k+1} := \lambda^k + W^{k+1} - G^{k+1}$$
 | Training Images | 60,000 |
 | Test Images | 10,000 |
 | Pixel Range | 0 to 255 (intensity) |
-| Class Labels | Digits: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 |
 
 ### CIFAR-10
 
@@ -328,8 +347,6 @@ $$\lambda^{k+1} := \lambda^k + W^{k+1} - G^{k+1}$$
 | Classes | 10 |
 | Training Images | 50,000 |
 | Test Images | 10,000 |
-| Training Batches | 5 (10,000 images each) |
-| Test Batch | 1 (1,000 images per class) |
 | Class Labels | Airplane, Automobile, Bird, Cat, Deer, Dog, Frog, Horse, Ship, Truck |
 
 ### CIFAR-100
@@ -342,214 +359,148 @@ $$\lambda^{k+1} := \lambda^k + W^{k+1} - G^{k+1}$$
 | Classes | 100 |
 | Training Images | 50,000 |
 | Test Images | 10,000 |
-| Training Batches | 5 (10,000 images each) |
-| Test Batch | 1 (100 images per class) |
 
 ---
 
-## 10. Toy Example: ADMM Ternary Projection Step-by-Step
+## 10. Case Study: CNN Architecture on MNIST
 
-> **The Big Picture:** Imagine you have a 32-bit HD photograph. It contains billions of colors, requiring massive storage.
->
-> - **Full Precision (FP32):** This is your HD photo. Every "color" (weight) is measured to the microgram.  
-> - **The Goal:** Display this photo on a tiny screen that only understands three "colors": **Pure Black (−α)**, **Pure White (+α)**, and **Neutral Gray (0)**.  
-> - **The Problem:** If you just "round" the colors (simple quantization), you get a grainy, unrecognizable mess.  
-> - **The Solution (ADMM):** We maintain a continuous, auxiliary weight variable $W$ to facilitate gradient flow during backpropagation, while simultaneously applying a quadratic ADMM penalty to steer these continuous values toward the discrete ternary version.
+### Overview
 
----
+The model is a **4-layer CNN — 2 Convolutional layers + 2 Fully Connected layers**.
 
-### Example: G-Step Ternary Projection (Numerical Walkthrough)
-
-Suppose our pre-projected tensor is:
-
-$$V = \begin{bmatrix} 1.1 \\ -2.3 \\ 0.8 \\ 6.1 \end{bmatrix}$$
+The convolutional layers learn spatial features directly from the image pixels (edges, shapes, textures). The fully connected layers then use those features to classify the image into one of 10 digit classes. Each conv layer is followed by a ReLU activation (introduces non-linearity) and a MaxPool layer (halves the spatial size, retaining the most important features).
 
 ---
 
-**Step 1: Initialize Q (compute sign)**
+### Step-by-Step Data Flow
 
-$$Q = \text{sign}(V) = \begin{bmatrix} +1 \\ -1 \\ +1 \\ +1 \end{bmatrix}$$
+**Step 1 — Input**
 
----
+A single grayscale handwritten digit image enters the network.
 
-**Step 2: Compute optimal scaling factor $\alpha$**
-
-$$V^T Q = (1.1)(1) + (-2.3)(-1) + (0.8)(1) + (6.1)(1) = 1.1 + 2.3 + 0.8 + 6.1 = 10.3$$
-
-$$Q^T Q = 1 + 1 + 1 + 1 = 4$$
-
-$$\alpha = \frac{V^T Q}{Q^T Q} = \frac{10.3}{4} = \mathbf{2.575}$$
-
----
-
-**Step 3: Update Q by projecting $V/\alpha$ to nearest ternary value**
-
-$$\frac{V}{\alpha} = \begin{bmatrix} 1.1/2.575 \\ -2.3/2.575 \\ 0.8/2.575 \\ 6.1/2.575 \end{bmatrix} = \begin{bmatrix} 0.43 \\ -0.89 \\ 0.31 \\ 2.37 \end{bmatrix}$$
-
-Projecting to nearest value in $\{-1, 0, +1\}$ (threshold at $\pm 0.5$):
-
-| $V_i / \alpha$ | Rounded to $Q_i$ |
-|----------------|-----------------|
-| $0.43$ | $0$ (between $-0.5$ and $+0.5$) |
-| $-0.89$ | $-1$ |
-| $0.31$ | $0$ |
-| $2.37$ | $+1$ (clipped to max) |
-
-$$Q^{\text{new}} = \begin{bmatrix} 0 \\ -1 \\ 0 \\ +1 \end{bmatrix}$$
-
----
-
-**Step 4: Recompute $\alpha$ with updated $Q$**
-
-$$V^T Q^{\text{new}} = (1.1)(0) + (-2.3)(-1) + (0.8)(0) + (6.1)(1) = 0 + 2.3 + 0 + 6.1 = 8.4$$
-
-$$Q^T Q = 0 + 1 + 0 + 1 = 2$$
-
-$$\alpha^{\text{new}} = \frac{8.4}{2} = \mathbf{4.2}$$
-
----
-
-**Final Ternary Representation:**
-
-$$G = \alpha \cdot Q = 4.2 \times \begin{bmatrix} 0 \\ -1 \\ 0 \\ +1 \end{bmatrix} = \begin{bmatrix} 0 \\ -4.2 \\ 0 \\ +4.2 \end{bmatrix}$$
-
-**Summary:** The original continuous weights $[1.1, -2.3, 0.8, 6.1]$ are now represented as ternary $\{-4.2, 0, +4.2\}$ — stored as just one scale value $\alpha = 4.2$ and three integers $\{0, -1, 0, +1\}$.
-
----
-
-### Code Snippet: Ternary Projection in PyTorch
-
-```python
-def project_ternary(V, iters=5, eps=1e-8):
-    """
-    ADMM G-step: projects continuous tensor V onto ternary set {-α, 0, +α}
-    
-    Args:
-        V   : continuous tensor (W + Lambda)
-        iters: number of alternating optimization iterations
-        eps  : numerical stability constant
-    
-    Returns:
-        G = alpha * Q  (quantized tensor)
-        alpha          (learned scale factor)
-    """
-    # Initialize alpha as mean absolute value
-    alpha = V.abs().mean() + eps
-    Q = torch.zeros_like(V)
-
-    for _ in range(iters):
-        # Update Q: project V/alpha to {-1, 0, +1}
-        Q.zero_()
-        Q[V / alpha >  0.5] =  1.0
-        Q[V / alpha < -0.5] = -1.0
-
-        # Update alpha: closed-form optimal solution
-        alpha = (V * Q).sum() / (Q.pow(2).sum() + eps)
-
-    return alpha * Q, alpha
+```
+Input shape:  1 channel x 28x28 pixels
 ```
 
 ---
 
-### Full ADMM Training Loop Pseudocode
+**Step 2 — Conv Layer 1**
+
+32 small 3×3 filters slide across the image, each detecting a different low-level feature (edges, corners). `padding=1` keeps spatial size unchanged.
 
 ```
-ADMM Training Algorithm:
-═══════════════════════════════════════════════════════════
-Initialize:
-    W ← pre-trained FP32 weights
-    G ← copy of W
-    λ ← zeros (same shape as W)
-    ρ ← 0.01  (penalty parameter)
+Weights:  32 filters x (1 channel x 3x3) = 288
+Biases:   32
+Output shape:  32 x 28 x 28
+```
 
-For epoch = 1 to N:
-    ┌─────────────────────────────────────────────────┐
-    │  W-STEP (Extragradient Proximal Update)         │
-    │                                                  │
-    │  For each mini-batch (x, y):                    │
-    │    loss = CrossEntropy(model(x), y)             │
-    │          + (ρ/2) * ||W - G + λ||²               │
-    │    Backpropagate and update W via Adam           │
-    └─────────────────────────────────────────────────┘
-    ┌─────────────────────────────────────────────────┐
-    │  G-STEP (Ternary Projection)                    │
-    │                                                  │
-    │  V = W + λ                                       │
-    │  G, α = project_ternary(V)   ← closed-form      │
-    └─────────────────────────────────────────────────┘
-    ┌─────────────────────────────────────────────────┐
-    │  λ-STEP (Dual Variable Update)                  │
-    │                                                  │
-    │  λ = λ + (W - G)                                │
-    └─────────────────────────────────────────────────┘
-    
-    Log: Accuracy, ||W - G|| (convergence gap)
+Followed by **ReLU** — sets all negative activations to zero.
 
-Convergence when ||W - G|| → 0
-═══════════════════════════════════════════════════════════
+---
+
+**Step 3 — MaxPool 1**
+
+A 2×2 max pooling takes the maximum value in each 2×2 block, halving both spatial dimensions. No learnable parameters — just a downsampling operation.
+
+```
+Output shape:  32 x 14 x 14
 ```
 
 ---
 
-## 11. Case Study: CNN Architecture on MNIST
+**Step 4 — Conv Layer 2**
 
-### Architecture Overview
+64 filters of size 3×3 operate on the 32-channel feature maps. This layer builds higher-level features — combinations of the edges and textures found in layer 1.
 
 ```
-Input Image (1 × 28 × 28)
-        ↓
- [Conv1: 32 filters, 3×3] → ReLU → MaxPool(2×2)
-        ↓
- Output: 32 × 14 × 14
-        ↓
- [Conv2: 64 filters, 3×3] → ReLU → MaxPool(2×2)
-        ↓
- Output: 64 × 7 × 7
-        ↓
- Flatten → 3136
-        ↓
- [FC1: 3136 → 128] → ReLU
-        ↓
- [FC2: 128 → 10]
-        ↓
- Class Probabilities (10 digits)
+Weights:  64 filters x (32 channels x 3x3) = 18,432
+Biases:   64
+Output shape:  64 x 14 x 14
+```
+
+Followed by **ReLU**.
+
+---
+
+**Step 5 — MaxPool 2**
+
+Second max pooling, again halving spatial dimensions.
+
+```
+Output shape:  64 x 7 x 7
 ```
 
 ---
 
-### 11.1 FP32 Baseline — Layer-wise Parameter Table
+**Step 6 — Flatten**
 
-| Layer/Flow & Output Shape | Values | Total Weights | Biases | Total Parameters (weights + bias) | Activation Memory (bytes) | Parameter Memory (32-bit) in bytes |
-|---------------------------|--------|--------------|--------|-----------------------------------|--------------------------|-----------------------------------|
-| X (input) – 1 × 28 × 28 | 0 | 0 | 0 | 0 | 1 × 28 × 28 × 4 = 3,136 | 0 |
-| self.conv1 & self.ReLU1 – 32 × 28 × 28 | 32 × 1 × 3 × 3 | 288 | 32 | 320 | 32 × 28 × 28 × 4 = 100,352 | 320 × 4 = 1,280 |
-| self.pool1 (MaxPool) – 32 × 14 × 14 | 0 | 0 | 0 | 0 | 32 × 14 × 14 × 4 = 25,088 | 0 |
-| self.conv2 & self.ReLU2 – 64 × 14 × 14 | 64 × 32 × 3 × 3 | 18,432 | 64 | 18,496 | 64 × 14 × 14 × 4 = 50,176 | 18,496 × 4 = 73,984 |
-| self.pool2 (MaxPool) – 64 × 7 × 7 | 0 | 0 | 0 | 0 | 64 × 7 × 7 × 4 = 12,544 | 0 |
-| Flattening & self.fc1, self.relu3 – 128 | 128 × 3,136 | 401,408 | 128 | 401,536 | 128 × 4 = 512 | 401,536 × 4 = 1,606,144 |
-| self.fc2 – 10 | 10 × 128 | 1,280 | 10 | 1,290 | 10 × 4 = 40 | 1,290 × 4 = 5,160 |
+The 3D feature map is reshaped into a single 1D vector to feed into the fully connected layers.
+
+```
+64 x 7 x 7 = 3,136 values
+```
+
+---
+
+**Step 7 — FC Layer 1**
+
+Every one of the 3,136 inputs connects to every one of 128 neurons. Each neuron computes a weighted sum of all features — this is the most parameter-heavy layer in the network.
+
+```
+Weights:  128 x 3,136 = 401,408
+Biases:   128
+Output shape:  128
+```
+
+Followed by **ReLU**.
+
+---
+
+**Step 8 — FC Layer 2 (Output)**
+
+Maps 128 features to 10 output scores, one per digit class. The class with the highest score is the network's prediction.
+
+```
+Weights:  10 x 128 = 1,280
+Biases:   10
+Output shape:  10
+```
+
+---
+
+### 10.1 FP32 Baseline — Layer-wise Parameter Table
+
+| Layer / Output Shape | Values | Total Weights | Biases | Total Parameters | Activation Memory (bytes) | Parameter Memory (32-bit, bytes) |
+|---|---|---|---|---|---|---|
+| Input — 1 × 28 × 28 | 0 | 0 | 0 | 0 | 1 × 28 × 28 × 4 = 3,136 | 0 |
+| conv1 + ReLU — 32 × 28 × 28 | 32 × 1 × 3 × 3 | 288 | 32 | 320 | 32 × 28 × 28 × 4 = 100,352 | 320 × 4 = 1,280 |
+| pool1 (MaxPool) — 32 × 14 × 14 | 0 | 0 | 0 | 0 | 32 × 14 × 14 × 4 = 25,088 | 0 |
+| conv2 + ReLU — 64 × 14 × 14 | 64 × 32 × 3 × 3 | 18,432 | 64 | 18,496 | 64 × 14 × 14 × 4 = 50,176 | 18,496 × 4 = 73,984 |
+| pool2 (MaxPool) — 64 × 7 × 7 | 0 | 0 | 0 | 0 | 64 × 7 × 7 × 4 = 12,544 | 0 |
+| Flatten + fc1 + ReLU — 128 | 128 × 3,136 | 401,408 | 128 | 401,536 | 128 × 4 = 512 | 401,536 × 4 = 1,606,144 |
+| fc2 — 10 | 10 × 128 | 1,280 | 10 | 1,290 | 10 × 4 = 40 | 1,290 × 4 = 5,160 |
 | **Totals** | | **421,408** | **234** | **421,642** | **191,848 bytes** | **1,686,568 bytes ≈ 1.68 MB** |
 
 ---
 
-### 11.2 After ADMM Quantization — Layer-wise Parameter Table
+### 10.2 After ADMM Quantization — Layer-wise Parameter Table
 
-> In ADMM ternary quantization, each weight is stored as an `int8` value (±1 or 0) plus one `FP32` scaling factor $\alpha$ per layer.
+In ADMM ternary quantization, each weight is stored as an `int8` value ($-1$, $0$, or $+1$) plus one `FP32` scaling factor $\alpha$ per layer — instead of a full 32-bit float per weight.
 
-| Layer/Flow & Output Shape | Values | Total Weights | Biases | Weight Memory (int8 C + fp32 α) | Activation Memory (bytes) | Parameter Memory (bytes) |
-|---------------------------|--------|--------------|--------|----------------------------------|--------------------------|--------------------------|
-| X (input) – 1 × 28 × 28 | 0 | 0 | 0 | 0 | 1 × 28 × 28 × 4 = 3,136 | 0 |
-| self.conv1 & self.ReLU1 – 32 × 28 × 28 | 32 × 1 × 3 × 3 | 288 | 32 | 292 | 32 × 28 × 28 × 4 = 100,352 | 420 |
-| self.pool1 (MaxPool) – 32 × 14 × 14 | 0 | 0 | 0 | 0 | 32 × 14 × 14 × 4 = 25,088 | 0 |
-| self.conv2 & self.ReLU2 – 64 × 14 × 14 | 64 × 32 × 3 × 3 | 18,432 | 64 | 18,436 | 64 × 14 × 14 × 4 = 50,176 | 18,692 |
-| self.pool2 (MaxPool) – 64 × 7 × 7 | 0 | 0 | 0 | 0 | 64 × 7 × 7 × 4 = 12,544 | 0 |
-| Flattening & self.fc1, self.relu3 – 128 | 128 × 3,136 | 401,408 | 128 | 401,412 | 128 × 4 = 512 | 401,924 |
-| self.fc2 – 10 | 10 × 128 | 1,280 | 10 | 1,284 | 10 × 4 = 40 | 1,324 |
-| **Totals** | | **421,408** | **234** | **421,642** | **191,848 bytes** | **422,360 B ≈ 422 KB** |
+| Layer / Output Shape | Values | Total Weights | Biases | Weight Memory (int8 + fp32 α) | Activation Memory (bytes) | Parameter Memory (bytes) |
+|---|---|---|---|---|---|---|
+| Input — 1 × 28 × 28 | 0 | 0 | 0 | 0 | 1 × 28 × 28 × 4 = 3,136 | 0 |
+| conv1 + ReLU — 32 × 28 × 28 | 32 × 1 × 3 × 3 | 288 | 32 | 292 | 32 × 28 × 28 × 4 = 100,352 | 420 |
+| pool1 (MaxPool) — 32 × 14 × 14 | 0 | 0 | 0 | 0 | 32 × 14 × 14 × 4 = 25,088 | 0 |
+| conv2 + ReLU — 64 × 14 × 14 | 64 × 32 × 3 × 3 | 18,432 | 64 | 18,436 | 64 × 14 × 14 × 4 = 50,176 | 18,692 |
+| pool2 (MaxPool) — 64 × 7 × 7 | 0 | 0 | 0 | 0 | 64 × 7 × 7 × 4 = 12,544 | 0 |
+| Flatten + fc1 + ReLU — 128 | 128 × 3,136 | 401,408 | 128 | 401,412 | 128 × 4 = 512 | 401,924 |
+| fc2 — 10 | 10 × 128 | 1,280 | 10 | 1,284 | 10 × 4 = 40 | 1,324 |
+| **Totals** | | **421,408** | **234** | **421,642** | **191,848 bytes** | **422,360 bytes ≈ 422 KB** |
 
 ---
 
-### 11.3 MNIST: FP32 vs ADMM Ternary — Key Metrics
+### 10.3 FP32 vs ADMM Ternary — Key Metrics
 
 | Metrics | FP32 Baseline | ADMM Ternary Quantized |
 |---------|--------------|------------------------|
@@ -557,154 +508,52 @@ Input Image (1 × 28 × 28)
 | Memory Footprint | 1.68 MB (1,686,568 bytes) | 422 KB (422,360 bytes) |
 | Accuracy | **99.06%** | **98.92%** |
 
-> ✅ **~4× memory compression with only 0.14% accuracy drop.**
+**~4x memory compression with only 0.14% accuracy drop.**
 
 ---
 
-## 12. Results
+## 11. Results & Final Summary
 
-### 12.1 MNIST — Weight Distributions (Before vs After ADMM)
-
-```
-BEFORE ADMM (Full Precision):          AFTER ADMM (Ternary):
-                                        
-Frequency                              Frequency
-  80k ┤       ██                          250k ┤        ██
-  60k ┤      ████                          200k ┤        ██
-  40k ┤     ██████                         150k ┤        ██
-  20k ┤   ██████████                       100k ┤        ██
-      └──────────────                        50k ┤  ██        ██
-       -0.2  0.0  0.2                              └───────────────
-       (Gaussian spread)                            -α  0  +α
-                                                 (Ternary spikes)
-```
-
-The weights **collapse** from a continuous Gaussian distribution onto three discrete peaks at $\{-\alpha, 0, +\alpha\}$.
-
----
-
-### 12.2 MNIST — Test Accuracy Convergence (ADMM Ternary)
-
-```
-Test Accuracy (%)
-  99.2 ┤ •
-  99.0 ┤    •
-  98.8 ┤              •  •  •  •        •  •  •
-  98.6 ┤        •  •                    
-  98.4 ┤                                
-  98.2 ┤               •                  
-  98.0 ┤   •                                      
-       └─────────────────────────────────────────
-        0   2   4   6   8  10  12  14  16  18  20
-                        Epoch
-```
-
-Accuracy stabilizes around **98.7–99.0%** after initial adjustment period.
-
----
-
-### 12.3 MNIST — ADMM Constraint Convergence
-
-```
-‖W - G‖
-  16 ┤ ••
-  14 ┤
-  12 ┤
-  10 ┤
-   8 ┤
-   6 ┤    •
-   4 ┤      •  •  •  •  •  •  •  •  •  •  •  •  •
-     └────────────────────────────────────────────
-      0    2    4    6    8   10   12   14   16   18
-                         Epoch
-```
-
-The gap $\|W - G\|$ drops sharply from **~16** to **~4** within 2-3 epochs and then slowly approaches zero, confirming convergence.
-
----
-
-### 12.4 CIFAR-10 — Accuracy During ADMM Training
-
-```
-Accuracy (%)
-  82.0 ┤ •
-  81.5 ┤          •           •
-  81.0 ┤    •  •        •  •     •  •
-  80.5 ┤                   •           •  •  •
-  80.0 ┤        •   •
-  79.5 ┤                •
-  79.0 ┤   •
-       └─────────────────────────────────────────
-        0   2   4   6   8  10  12  14  16  18  20
-                        Epoch
-```
-
-CIFAR-10 accuracy maintains **~80-81%** throughout ADMM training (FP32 baseline: 81.74%).
-
----
-
-### 12.5 CIFAR-10 — Constraint Convergence
-
-```
-‖W - G‖
-  70 ┤ ••
-  65 ┤
-  50 ┤
-  40 ┤
-  25 ┤    •
-  20 ┤      •  •  •
-  17 ┤              •  •  •  •  •  •  •  •  •  •
-     └────────────────────────────────────────────
-      0    2    4    6    8   10   12   14   16   18
-                         Epoch
-```
-
-CIFAR-10 shows a steeper initial drop (from ~70 to ~17) due to larger network size.
-
----
-
-## 13. Final Summary & Comparison Tables
-
-### 13.1 MNIST — Complete Framework Comparison
+### MNIST — Complete Framework Comparison
 
 > **Note:** MATLAB's Deep Learning Toolbox automatically uses single precision (32-bit) for neural networks.
 
-| Dataset | Metrics | PyTorch (FP32 Baseline) | MATLAB (FP32 Baseline) | PyTorch (ADMM Ternary) | MATLAB (ADMM Ternary) |
-|---------|---------|------------------------|----------------------|----------------------|---------------------|
-| **MNIST** (Digits dataset) | Bits | 32 | 32 | 2 | 3 |
+| Dataset | Metrics | PyTorch FP32 | MATLAB FP32 | PyTorch ADMM | MATLAB ADMM |
+|---------|---------|-------------|------------|-------------|------------|
+| **MNIST** | Bits | 32 | 32 | 2 | 3 |
 | | No. of parameters | 421,642 | 32,666 | 421,642 | 101,770 |
-| | Weight | 421,402 | 32,584 | 421,408 | 101,632 |
+| | Weights | 421,402 | 32,584 | 421,408 | 101,632 |
 | | Activation | 191,848 bytes | 47,080 bytes | 191,848 bytes | 7,376 bytes |
 | | **Memory footprint** | **1.68 MB** | **~130.6 KB** | **422 KB** | **102.7 KB** |
 | | Training time | 352.01 secs | 108 secs | 1,326.04 secs | 21.56 secs |
 | | Layers | CNN (4 layers) | CNN (3 layers) | CNN (4 layers) | MLP (2 layers) |
 | | **Accuracy** | **99.06%** | **97.03%** | **98.92%** | **88.82%** |
-| | Hardware | GPU (cuda) | GPU | GPU (cuda) | CPU |
+| | Hardware | GPU (CUDA) | GPU | GPU (CUDA) | CPU |
 
 ---
 
-### 13.2 CIFAR-10 — Complete Framework Comparison
+### CIFAR-10 — Complete Framework Comparison
 
-| Dataset | Metrics | PyTorch (FP32 Baseline) | MATLAB (FP32 Baseline) | PyTorch (ADMM Ternary) | MATLAB (ADMM Ternary) |
-|---------|---------|------------------------|----------------------|----------------------|---------------------|
+| Dataset | Metrics | PyTorch FP32 | MATLAB FP32 | PyTorch ADMM | MATLAB ADMM |
+|---------|---------|-------------|------------|-------------|------------|
 | **CIFAR-10** | Bits | 32 | 32 | 2 | — |
 | | No. of parameters | 1,147,466 | 620,810 | 1,147,466 | 620,810 |
-| | Weight | 1,146,720 | 619,872 | 1,146,720 | 619,872 |
+| | Weights | 1,146,720 | 619,872 | 1,146,720 | 619,872 |
 | | Activation | ~301,096 bytes | 287,784 bytes | ~301,096 bytes | 287,784 bytes |
 | | **Memory footprint** | **~4.59 MB** | **~2.48 MB** | **~1.15 MB** | **~0.62 MB** |
 | | Training time | 390.264 secs | ~350 secs | 464.04 secs | N/A (PTQ) |
-| | Layers | CNN (5 Layers) | CNN (5 Layers) | CNN (5 Layers) | CNN (5 Layers) |
+| | Layers | CNN (5 layers) | CNN (5 layers) | CNN (5 layers) | CNN (5 layers) |
 | | **Accuracy** | **81.74%** | **79.30%** | **80.09%** | **79%** |
 
 **CIFAR-10 Quantized Memory Breakdown (PyTorch):**
-- Weights: 1,146,720 weights × 1 byte (int8) = **1,146,720 bytes**
+- Weights: 1,146,720 × 1 byte (int8) = **1,146,720 bytes**
 - Alphas: 5 layers × 4 bytes (FP32) = **20 bytes**
-- Biases: 746 biases × 4 bytes (FP32) = **2,984 bytes**
+- Biases: 746 × 4 bytes (FP32) = **2,984 bytes**
 - **Total = 1,149,724 bytes ≈ 1.15 MB**
 
 ---
 
-### 13.3 Full Quantization Results Table
+### Full Quantization Results Table
 
 | Model | Dataset | Training | W (bits) | A (bits) | Quant | Opt | Size (bits) | Acc (%) | Time (s) | Hardware |
 |-------|---------|----------|----------|----------|-------|-----|-------------|---------|----------|----------|
@@ -716,66 +565,59 @@ CIFAR-10 shows a steeper initial drop (from ~70 to ~17) due to larger network si
 | CNN | CIFAR-10 | Pretrained | 1 (Binary) | 32 | Binary | ADMM | 9,899,008 | 80.54 | 468 | GPU |
 | PINV | MNIST | — | 1.58 (Ternary) | 32 | Ternary | PINV | 125,824 | 95.30 | 638.64 | CPU |
 
-> **CNN:** 3 Convolutional Layers + 2 Fully Connected Layers | **MLP:** 2 Fully Connected Layers
+> **CNN:** 3 Convolutional Layers + 2 Fully Connected Layers &nbsp;|&nbsp; **MLP:** 2 Fully Connected Layers
 
 ---
 
-## 14. Raspberry Pi Deployment
+## 12. Raspberry Pi Deployment
 
 Edge devices like the Raspberry Pi have **limited RAM, power, and compute**, making standard 1.68 MB FP32 models slow and inefficient to run.
 
 ### Deployment Pipeline
 
 ```
- MATLAB Training                    Raspberry Pi
- ─────────────                      ─────────────
- ADMM Ternary                       
- Quantized Model                    
-       │                            
-       ↓                            
- classify_mnist_int8.m              
- (Integer-only forward pass)        
-       │                            
-       ↓                            
- MATLAB Coder                       
- codegen -config cfg ...     ────→  Standalone C++ Binary
-       │                                    │
-       ↓                                    ↓
- Optimized C++ code             Integer-only execution
-                                (bypasses slow FPU)
-                                Uses int32 accumulators
-                                + bit-shifting for scaling
+MATLAB Training
+      |
+      v
+classify_mnist_int8.m          <-- custom integer-only forward pass
+      |
+      v
+MATLAB Coder
+codegen -config cfg ...        <-- transpile to standalone C++ binary
+      |
+      v
+Optimized C++ binary on Pi     <-- bypasses the Pi's slow FPU entirely
+                                    uses int32 accumulators + bit-shifting
 ```
 
 ### Why Integer-Only Inference?
 
 | Feature | FP32 Model | Quantized INT8 Model |
 |---------|-----------|---------------------|
-| Memory | 1.68 MB | 422 KB (~4× smaller) |
+| Memory | 1.68 MB | 422 KB (~4x smaller) |
 | Computation | Floating point (slow on Pi) | Integer only (fast) |
-| FPU Usage | Yes (slow on Pi) | Bypassed entirely |
-| Inference speed | Slow | Fast |
+| FPU Usage | Yes (bottleneck on Pi) | Bypassed entirely |
 | Accuracy | 99.06% | 98.92% |
 
 ---
 
-## 15. Conclusion
+## 13. Conclusion
 
-✅ **ADMM enables stable training** of neural networks with ternary weights.
+✅ ADMM enables **stable training** of neural networks with ternary weights.
 
 ✅ The optimization is **cleanly decomposed** into continuous (W-step) and discrete (G-step) subproblems.
 
-✅ **High accuracy is preserved** despite extreme weight quantization (only 0.14% drop on MNIST).
+✅ **High accuracy is preserved** despite extreme weight quantization — only 0.14% drop on MNIST.
 
-✅ **~4× memory compression** on MNIST; **~4× compression** on CIFAR-10.
+✅ **~4x memory compression** on both MNIST and CIFAR-10.
 
 ✅ The ternary model is **suitable for low-end devices** like Raspberry Pi.
 
-✅ The approach **reduces computational complexity**: multiplications become additions and bit-shifts.
+✅ The approach **reduces computational complexity** — multiplications become additions and bit-shifts.
 
 ---
 
-## 16. Execution Time & Platform Info
+## 14. Execution Time & Platform Info
 
 ### MNIST (PyTorch)
 
@@ -833,22 +675,26 @@ fprintf('Training Time: %.2f seconds\n', elapsed);
 
 ---
 
-## 17. Repository Structure
+## 15. Repository Structure
 
 ```
 D4_MFC4_LowBitNNs/
-├── 00_base_papers/           # Base and reference research papers
-├── 01_docs/                  # Project PPT and documentation
+├── assets/
+│   ├── qat_ptq_diagram.png        # QAT vs PTQ flowchart (from PPT slide 5)
+│   ├── ste_diagram.png            # STE Forward/Backward pass diagram (from PPT slide 9)
+│   └── scaling_factor.png         # Ternary scaling factor visualization (from PPT slide 13)
+├── 00_base_papers/                # Base and reference research papers
+├── 01_docs/                       # Project PPT and documentation
 ├── 02_PyTorch/
-│   └── FP32/                 # Floating Point PyTorch implementations
-├── admm_mnist.py             # MNIST Ternary ADMM training script
-├── admm_cnn_mnist.ipynb      # Full MNIST notebook (FP32 + ADMM with toy example)
-├── admm_cnn.ipynb            # CIFAR-10 ADMM training from scratch
-├── admm_cnn_pretrained.ipynb # CIFAR-10 ADMM using pretrained FP32 weights
-├── pinv_MNIST.ipynb          # PINV-based ternary quantization on MNIST
-├── experiments/              # Saved experiment logs & results
-├── requirements.txt          # Python dependencies
-└── README.md                 # This file
+│   └── FP32/                      # Floating Point PyTorch implementations
+├── admm_mnist.py                  # MNIST Ternary ADMM training script
+├── admm_cnn_mnist.ipynb           # Full MNIST notebook (FP32 + ADMM)
+├── admm_cnn.ipynb                 # CIFAR-10 ADMM training from scratch
+├── admm_cnn_pretrained.ipynb      # CIFAR-10 ADMM using pretrained FP32 weights
+├── pinv_MNIST.ipynb               # PINV-based ternary quantization on MNIST
+├── experiments/                   # Saved experiment logs and results
+├── requirements.txt               # Python dependencies
+└── README.md                      # This file
 ```
 
 ### Framework vs Dataset Coverage
@@ -860,7 +706,7 @@ D4_MFC4_LowBitNNs/
 
 ---
 
-## 18. References
+## 16. References
 
 1. **[Extremely Low Bit Neural Network: Squeeze the Last Bit Out with ADMM](https://arxiv.org/abs/1707.09870)** — Cong Leng et al., AAAI 2018 *(Main Base Paper)*
 
