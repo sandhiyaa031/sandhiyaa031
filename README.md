@@ -344,7 +344,7 @@ $$\lambda^{k+1} := \lambda^k + W^{k+1} - G^{k+1}$$
 
 ---
 
-## 10. 🎯 Toy Example: ADMM Ternary Projection Step-by-Step
+## 10. Toy Example: ADMM Ternary Projection Step-by-Step
 
 > **The Big Picture:** Imagine you have a 32-bit HD photograph. It contains billions of colors, requiring massive storage.
 >
