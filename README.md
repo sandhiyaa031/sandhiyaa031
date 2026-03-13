@@ -1,4 +1,4 @@
-# 🧠 Extremely Low-Bit Neural Networks: Squeeze the Last Bit Out with ADMM
+# Extremely Low-Bit Neural Networks: Squeeze the Last Bit Out with ADMM
 
 <div align="center">
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 👥 Team Members
+## Team Members
 
 | Name | Roll Number |
 |------|------------|
@@ -24,7 +24,7 @@
 
 ---
 
-## 📋 Table of Contents
+## Table of Contents
 
 1. [Introduction & Motivation](#1-introduction--motivation)
 2. [Problem Statement](#2-problem-statement)
@@ -35,7 +35,7 @@
 7. [Augmented Lagrangian](#7-augmented-lagrangian)
 8. [ADMM Update Equations](#8-admm-update-equations)
 9. [Dataset Description](#9-dataset-description)
-10. [🎯 Toy Example: ADMM Ternary Projection Step-by-Step](#10--toy-example-admm-ternary-projection-step-by-step)
+10. [Toy Example: ADMM Ternary Projection Step-by-Step](#10--toy-example-admm-ternary-projection-step-by-step)
 11. [Case Study: CNN Architecture on MNIST](#11-case-study-cnn-architecture-on-mnist)
 12. [Results](#12-results)
 13. [Final Summary & Comparison Tables](#13-final-summary--comparison-tables)
